@@ -1,0 +1,52 @@
+{
+  "name": "@gamejoy/cli",
+  "version": "0.1.0",
+  "description": "GameJoy.AI official CLI for developers and external AI agents (Claude Code, Cursor, Codex, Antigravity).",
+  "type": "module",
+  "license": "MIT",
+  "homepage": "https://gamejoy.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GameJoy-AI/gamejoy-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/GameJoy-AI/gamejoy-cli/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.18.0"
+  },
+  "bin": {
+    "gamejoy": "./dist/cli.js",
+    "gj": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepare-build": "node scripts/prepare-build.mjs",
+    "build": "node scripts/prepare-build.mjs && tsc -p tsconfig.json && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
+    "test": "node --test test/*.test.mjs",
+    "release": "node scripts/build-release.mjs",
+    "release:binaries": "node scripts/build-release.mjs --binaries",
+    "prepublishOnly": "npm run build && npm test"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0"
+  },
+  "keywords": [
+    "gamejoy",
+    "game-dev",
+    "ai-assets",
+    "cli",
+    "agent-tools",
+    "threejs",
+    "pixel-art",
+    "sprite-sheet"
+  ]
+}
