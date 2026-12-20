@@ -99,10 +99,17 @@ export async function handleAuthCommand(
 
   if (sub === "login") {
     const current = loadConfig();
-    const baseUrl = (flagString(parsed.flags, "url") || current.base_url || DEFAULT_BASE_URL).replace(/\/+$/, "");
+    const explicitUrl = flagString(parsed.flags, "url");
+    const baseUrl = (explicitUrl || current.base_url || DEFAULT_BASE_URL).replace(/\/+$/, "");
     const clientName = flagString(parsed.flags, "name") || "GameJoy CLI";
     const noBrowser = flagBool(parsed.flags, "no-browser", false);
     const client = new GameJoyApiClient({ base_url: baseUrl });
+
+    if (!explicitUrl && baseUrl !== DEFAULT_BASE_URL) {
+      logStderr(`目标服务：${baseUrl}（沿用上次配置；如需切换线上请运行 gamejoy auth login --url ${DEFAULT_BASE_URL}）`);
+    } else {
+      logStderr(`目标服务：${baseUrl}`);
+    }
 
     const started = await client.requestJson<{
       session_id: string;

@@ -122,10 +122,26 @@ fi
 case ":${PATH}:" in
   *":${BIN_DIR}:"*) ;;
   *)
-    SHELL_RC="$HOME/.zshrc"
-    [ -n "${BASH_VERSION:-}" ] && SHELL_RC="$HOME/.bashrc"
+    LOGIN_SHELL="$(basename "${SHELL:-}")"
     say "注意：${BIN_DIR} 尚未加入当前 PATH，请执行以下命令后重启终端："
-    printf '  echo '\''export PATH="%s:$PATH"'\'' >> %s && source %s\n' "$BIN_DIR" "$SHELL_RC" "$SHELL_RC"
+    case "$LOGIN_SHELL" in
+      zsh)
+        printf '  echo '\''export PATH="%s:$PATH"'\'' >> "%s/.zshrc" && source "%s/.zshrc"\n' "$BIN_DIR" "$HOME" "$HOME"
+        ;;
+      bash)
+        printf '  echo '\''export PATH="%s:$PATH"'\'' >> "%s/.bashrc" && source "%s/.bashrc"\n' "$BIN_DIR" "$HOME" "$HOME"
+        ;;
+      fish)
+        printf '  fish_add_path "%s"\n' "$BIN_DIR"
+        ;;
+      *)
+        if [ "$(uname -s)" = "Darwin" ]; then
+          printf '  echo '\''export PATH="%s:$PATH"'\'' >> "%s/.zshrc" && source "%s/.zshrc"\n' "$BIN_DIR" "$HOME" "$HOME"
+        else
+          printf '  echo '\''export PATH="%s:$PATH"'\'' >> "%s/.profile" && source "%s/.profile"\n' "$BIN_DIR" "$HOME" "$HOME"
+        fi
+        ;;
+    esac
     ;;
 esac
 
