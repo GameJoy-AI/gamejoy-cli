@@ -1,73 +1,106 @@
 # GameJoy.AI CLI (`gamejoy` / `gj`)
 
-GameJoy.AI 官方开源命令行工具，面向游戏开发者与外部 AI 智能体（Claude Code / Cursor / Codex / Antigravity）。
+[English](./README.md) · [简体中文](./README.zh-CN.md)
 
-- 零运行时依赖（~30 KB 轻量包，同时提供免 Node.js 单文件可执行程序）
-- 浏览器一键授权（`gamejoy auth login`）或项目 API Key（`gamejoy auth set-key`）
-- 产出结果默认同步落位到 GameJoy 项目画布（任意命令加 `--no-canvas` 可关闭）
-- 非 TTY 管道默认输出纯 JSON，内置 `gamejoy schema` 自省与 `gamejoy skill install`
+The official open-source command-line interface for **[GameJoy.AI](https://gamejoy.ai/en)**, built for game developers and external AI coding agents (**Claude Code**, **Cursor**, **Codex**, **Antigravity**).
 
-## 快速安装
+- **Zero runtime dependencies**: ~34 KB lightweight package for Node.js >= 18, plus standalone single-file binaries (macOS / Linux / Windows) requiring no Node.js installation
+- **One-click browser login**: `gamejoy auth login` (Device Flow) or project-scoped API Keys (`gamejoy auth set-key`)
+- **Canvas-synced by default**: generated and processed assets automatically appear on your GameJoy Project Canvas (pass `--no-canvas` on any command to disable)
+- **Agent-native ergonomics**: pure JSON output on non-TTY `stdout`, progress logs on `stderr`, built-in `gamejoy schema` introspection, and `gamejoy skill install`
 
-### 一键安装（推荐，自动适配是否安装 Node.js）
+---
 
-- **macOS / Linux**：
+## Installation
+
+### One-line Installer (Recommended)
+
+- **macOS / Linux**
   ```bash
   curl -fsSL https://gamejoy.ai/cli/install.sh | sh
   ```
-- **Windows (PowerShell)**：
+- **Windows (PowerShell)**
   ```powershell
   irm https://gamejoy.ai/cli/install.ps1 | iex
   ```
 
-> 若本机已有 Node.js >= 18，脚本会自动安装 ~30 KB 轻量包（秒装、免签名提示）；若未安装 Node.js，自动下载免 Node.js 单文件可执行程序。也可通过 `--binary` 强制使用单文件版。
+> If Node.js >= 18 is available, the installer downloads the ~34 KB lightweight package (instant install, no OS code-signing prompts). Otherwise, it automatically falls back to the standalone single-file binary for your platform. Pass `--binary` (or set `GAMEJOY_CLI_INSTALL_MODE=binary`) to force the standalone binary.
 
-### 通过 npm 直接从官网安装（无需访问 npmjs.org）
+### Install via npm (Direct Tarball, No npmjs.org Required)
 
 ```bash
 npm i -g https://gamejoy.ai/cli/latest.tgz
 ```
 
-### 手动下载单文件可执行程序
+### Standalone Binaries (Manual Download)
 
-前往 [GitHub Releases](https://github.com/GameJoy-AI/gamejoy-cli/releases) 下载对应平台包（`darwin-arm64` / `darwin-x64` / `linux-x64` / `windows-x64`）。
+Download prebuilt single-file executables from [GitHub Releases](https://github.com/GameJoy-AI/gamejoy-cli/releases):
+- `gamejoy-darwin-arm64.tar.gz` (Apple Silicon macOS)
+- `gamejoy-darwin-x64.tar.gz` (Intel macOS)
+- `gamejoy-linux-x64.tar.gz` (Linux x64)
+- `gamejoy-windows-x64.zip` (Windows x64)
 
-## 快速上手
+---
+
+## Quick Start
 
 ```bash
-# 1. 浏览器一键授权登录（自动打开 https://gamejoy.ai/cli-auth）
+# 1. Sign in via browser one-click authorization (opens https://gamejoy.ai/cli-auth)
 gamejoy auth login
 
-# 2. 为外部 AI 智能体安装官方 Skill（Claude Code / Cursor / Codex / Antigravity）
+# 2. Install the official Agent Skill for Claude Code / Cursor / Codex / Antigravity
 gamejoy skill install
 
-# 3. 查看当前账号、项目与积分余额
+# 3. Check current account, active project, and credit balance
 gamejoy whoami
 
-# 4. 检索 1,441 种内置自然/植物 3D 库并编译下载 .glb（默认显示在画布）
+# 4. Browse 1,441 built-in procedural 3D plants/trees/rocks and export .glb
 gamejoy proc3d catalog --kind 树木 --query Cherry
 gamejoy proc3d build --species "Cherry Bloom" -o ./cherry.glb
 
-# 5. 生成美术素材并自动去背景（免费 color_key 或 AI birefnet）
+# 5. Generate game art and remove background (free color_key or AI birefnet)
 gamejoy gen image "pixel art fantasy potion icon, green background" --wait -o ./potion.png
 gamejoy image bg-remove ./potion.png --method color_key --key-mode chroma_matte --wait -o ./potion_nobg.png
 
-# 6. 按需自省任意命令的机器可读 Schema
+# 6. Inspect machine-readable parameter schemas on demand
 gamejoy schema gen image
 ```
 
-## 从源码构建
+---
+
+## Command Overview
+
+| Group | Commands | Description |
+| :--- | :--- | :--- |
+| **Auth & Project** | `auth login \| set-key \| status \| logout`, `whoami`, `project list \| use` | Browser device login, API keys, and cross-project switching |
+| **AI Generation** | `gen image \| video \| 3d \| music \| sfx \| voice` | Generate 2D art, video, 3D GLB models, BGM, SFX, and voice |
+| **Image & Pixel** | `image bg-remove \| pixel-fix \| upscale \| crop \| transform \| slice-grid \| process` | Free chroma-key / BiRefNet cutout, pixel-perfect grid repair, slicing |
+| **Sprites & Motion** | `board detect \| refine \| cutout \| export`, `seq ...`, `motion poses \| run \| wait` | Asset board extraction, sprite sequences, and 8-direction character motion packs |
+| **Procedural 3D** | `proc3d catalog \| build \| get` | 1,441 built-in nature presets (`threejs-tree-gen`) & custom Three.js GLB builds |
+| **Billing & Jobs** | `providers list`, `billing status \| usage`, `quote`, `job list \| get \| wait \| cancel` | 0-credit quotes, `--max-credits` spend guard, async job control |
+| **Agent Tooling** | `schema [command...]`, `skill install \| print` | Runtime JSON schema introspection & Agent Skill installation |
+
+---
+
+## Building from Source
 
 ```bash
+npm install
 npm run build
 npm test
 
-# 构建 30KB tarball（输出到 release/）
+# Pack lightweight tarball into release/
 npm run release
 
-# 交叉编译全平台免 Node.js 单文件二进制（需安装 Bun）
+# Cross-compile standalone single-file binaries for all 4 targets (requires Bun)
 npm run release:binaries
 ```
+
+## Links
+
+- Official Website: https://gamejoy.ai/en
+- Developer API Keys & Call Logs: https://gamejoy.ai/api-keys
+- Engine Templates & Playable Bridge Docs: https://github.com/GameJoy-AI/gamejoy-engine-templates
 
 ## License
 
