@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -1101,6 +1101,118 @@ test("Phase 2C: canvas pull SHA-256 skip, batch plan/run budget guard & resume, 
     assert.equal(updBody.latest_version, "0.3.0");
     assert.equal(updBody.update_available, true);
     assert.equal(updBody.updated, false);
+  } finally {
+    await mock.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("doctor detects duplicate PATH binaries and update performs atomic in-place upgrade for script_lightweight install", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "gj-cli-upd-"));
+  const pkgRoot = dirname(dirname(CLI_BIN));
+  const installDir = join(tmp, ".gamejoy", "cli");
+  const nextPkgStage = join(tmp, "next-tar-root", "package");
+  const tgzFile = join(tmp, "v9.tgz");
+  const binA = join(tmp, "bin-a");
+  const binB = join(tmp, "bin-b");
+
+  // 1. 构造模拟的 install.sh 轻量安装目录（不含 src/cli.ts，且不在 node_modules 中）
+  mkdirSync(installDir, { recursive: true });
+  cpSync(join(pkgRoot, "dist"), join(installDir, "dist"), { recursive: true });
+  cpSync(join(pkgRoot, "package.json"), join(installDir, "package.json"));
+
+  // 2. 构造模拟新版 tarball（version 9.9.9）
+  mkdirSync(join(nextPkgStage, "dist"), { recursive: true });
+  cpSync(join(pkgRoot, "dist"), join(nextPkgStage, "dist"), { recursive: true });
+  writeFileSync(
+    join(nextPkgStage, "package.json"),
+    JSON.stringify({ name: "@gamejoy/cli", version: "9.9.9" }),
+  );
+  execFileSync("tar", ["-czf", tgzFile, "-C", join(tmp, "next-tar-root"), "package"]);
+  const tgzBytes = readFileSync(tgzFile);
+
+  // 3. 构造两个不同真实文件的 PATH 遮蔽目录
+  mkdirSync(binA, { recursive: true });
+  mkdirSync(binB, { recursive: true });
+  writeFileSync(join(binA, "gamejoy"), "#!/usr/bin/env sh\necho A\n");
+  writeFileSync(join(binB, "gamejoy"), "#!/usr/bin/env sh\necho B\n");
+  chmodSync(join(binA, "gamejoy"), 0o755);
+  chmodSync(join(binB, "gamejoy"), 0o755);
+
+  const mock = await startMockServer((req, res) => {
+    if (req.url === "/cli/version.json") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          name: "@gamejoy/cli",
+          version: "9.9.9",
+          tgz_url: `${mock.baseUrl}/cli/latest.tgz`,
+        }),
+      );
+      return;
+    }
+    if (req.url === "/cli/latest.tgz") {
+      res.writeHead(200, { "Content-Type": "application/gzip" });
+      res.end(tgzBytes);
+      return;
+    }
+    if (req.url === "/api/v1/whoami") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ project: { id: "p1", name: "P1" }, credits: { organization_available: 10 }, capabilities: {} }));
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const env = {
+    GAMEJOY_CONFIG_PATH: join(tmp, "config.json"),
+    GAMEJOY_API_URL: mock.baseUrl,
+    GAMEJOY_API_KEY: "gk_cli_testtoken",
+    PATH: `${binA}:${binB}:${process.env.PATH || ""}`,
+  };
+
+  try {
+    // 1. doctor 在存在重复 gamejoy 入口时发出 path_binaries warn
+    const rDoc = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [join(installDir, "dist", "cli.js"), "doctor"], {
+        env: { ...process.env, ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const out = [];
+      child.stdout.on("data", (d) => out.push(d));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout: Buffer.concat(out).toString("utf-8") }));
+    });
+    assert.equal(rDoc.code, EXIT_OK);
+    const docBody = JSON.parse(rDoc.stdout);
+    assert.equal(docBody.install_mode, "script_lightweight");
+    const pathCheck = docBody.checks.find((c) => c.name === "path_binaries");
+    assert.equal(pathCheck.status, "warn");
+    assert.ok(pathCheck.details.binaries.length >= 2);
+
+    // 2. script_lightweight 模式下执行 update 原地原子替换 ~/.gamejoy/cli 目录
+    const rUpd = await new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [join(installDir, "dist", "cli.js"), "update"], {
+        env: { ...process.env, ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const out = [];
+      const err = [];
+      child.stdout.on("data", (d) => out.push(d));
+      child.stderr.on("data", (d) => err.push(d));
+      child.on("error", reject);
+      child.on("close", (code) =>
+        resolve({ code, stdout: Buffer.concat(out).toString("utf-8"), stderr: Buffer.concat(err).toString("utf-8") }),
+      );
+    });
+    assert.equal(rUpd.code, EXIT_OK, rUpd.stderr + rUpd.stdout);
+    const updBody = JSON.parse(rUpd.stdout);
+    assert.equal(updBody.updated, true);
+    assert.equal(updBody.mode, "script_lightweight");
+    assert.ok(updBody.warning);
+    const upgradedPkg = JSON.parse(readFileSync(join(installDir, "package.json"), "utf-8"));
+    assert.equal(upgradedPkg.version, "9.9.9");
   } finally {
     await mock.close();
     rmSync(tmp, { recursive: true, force: true });

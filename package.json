@@ -1,6 +1,6 @@
 {
   "name": "@gamejoy/cli",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "GameJoy.AI official CLI for developers and external AI agents (Claude Code, Cursor, Codex, Antigravity).",
   "type": "module",
   "license": "MIT",

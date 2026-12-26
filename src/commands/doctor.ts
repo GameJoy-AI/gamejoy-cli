@@ -1,13 +1,33 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { flagBool, type ParsedArgs } from "../args.js";
 import { loadConfig, resolveConfigPath } from "../config.js";
 import { CLI_VERSION } from "../generated/bundledAssets.js";
 import { GameJoyApiClient } from "../http.js";
 import { CliError, EXIT_FAILED, logStderr, writeOutput } from "../output.js";
 import { findLocalProjectConfig } from "../project_local.js";
+
+type InstallMode = "script_lightweight" | "npm_global" | "standalone_binary" | "source_checkout";
+
+interface InstallTarget {
+  mode: InstallMode;
+  installDir: string;
+}
 
 function compareSemver(a: string, b: string): number {
   const pa = a.replace(/^v/, "").split("-")[0].split(".").map((n) => Number(n) || 0);
@@ -24,6 +44,64 @@ function isNodeVersionSupported(version: string): boolean {
   if (parts[0] > 18) return true;
   if (parts[0] === 18 && parts[1] >= 18) return true;
   return false;
+}
+
+function detectInstallTarget(): InstallTarget {
+  const isBunCompiled =
+    typeof import.meta.url === "string" && import.meta.url.includes("/$bunfs/");
+  if (isBunCompiled) {
+    return { mode: "standalone_binary", installDir: dirname(process.execPath) };
+  }
+  let entryFile = fileURLToPath(import.meta.url);
+  try {
+    entryFile = realpathSync(entryFile);
+  } catch {
+    // 保持原始文件路径
+  }
+  // dist/commands/doctor.js -> <pkgRoot>
+  const pkgRoot = dirname(dirname(dirname(entryFile)));
+  const normalized = pkgRoot.replace(/\\/g, "/");
+  if (normalized.includes("/node_modules/@gamejoy/cli")) {
+    return { mode: "npm_global", installDir: pkgRoot };
+  }
+  if (existsSync(join(pkgRoot, "src", "cli.ts"))) {
+    return { mode: "source_checkout", installDir: pkgRoot };
+  }
+  if (existsSync(join(pkgRoot, "dist", "cli.js"))) {
+    return { mode: "script_lightweight", installDir: pkgRoot };
+  }
+  return { mode: "npm_global", installDir: pkgRoot };
+}
+
+function findExecutablesInPath(commandName: string): string[] {
+  const rawPath = process.env.PATH || "";
+  const dirs = rawPath.split(delimiter).filter(Boolean);
+  const candidateNames =
+    process.platform === "win32"
+      ? [`${commandName}.exe`, `${commandName}.cmd`, `${commandName}.bat`]
+      : [commandName];
+  const seenResolved = new Set<string>();
+  const found: string[] = [];
+
+  for (const dir of dirs) {
+    for (const name of candidateNames) {
+      const candidate = join(dir, name);
+      if (!existsSync(candidate)) continue;
+      try {
+        if (!statSync(candidate).isFile()) continue;
+        if (process.platform !== "win32") {
+          accessSync(candidate, constants.X_OK);
+        }
+        const resolved = realpathSync(candidate);
+        if (seenResolved.has(resolved)) continue;
+        seenResolved.add(resolved);
+        found.push(candidate);
+      } catch {
+        // 不可执行或无权限时跳过
+      }
+    }
+  }
+  return found;
 }
 
 async function fetchVersionManifest(baseUrl: string): Promise<Record<string, unknown> | null> {
@@ -46,6 +124,58 @@ async function fetchVersionManifest(baseUrl: string): Promise<Record<string, unk
   }
 }
 
+async function updateLightweightInstallDir(installDir: string, tgzUrl: string): Promise<void> {
+  const resp = await fetch(tgzUrl, { method: "GET" });
+  if (!resp.ok) {
+    throw new Error(`下载安装包失败（HTTP ${resp.status}）：${tgzUrl}`);
+  }
+  const tgzBuf = Buffer.from(await resp.arrayBuffer());
+  const tmpDir = mkdtempSync(join(tmpdir(), "gamejoy-cli-update-"));
+  const parentDir = dirname(installDir);
+  const stamp = `${process.pid}-${Date.now()}`;
+  const stageDir = join(parentDir, `.cli-update-${stamp}`);
+  const backupDir = join(parentDir, `.cli-backup-${stamp}`);
+  let swapped = false;
+
+  try {
+    const tgzPath = join(tmpDir, "latest.tgz");
+    writeFileSync(tgzPath, tgzBuf);
+    mkdirSync(stageDir, { recursive: true });
+    execFileSync("tar", ["-xzf", tgzPath, "--strip-components=1", "-C", stageDir], {
+      encoding: "utf-8",
+      stdio: "pipe",
+    });
+    const nextEntry = join(stageDir, "dist", "cli.js");
+    if (!existsSync(nextEntry) || !existsSync(join(stageDir, "package.json"))) {
+      throw new Error("下载的压缩包缺少 dist/cli.js 或 package.json，已中止更新。");
+    }
+    try {
+      chmodSync(nextEntry, 0o755);
+    } catch {
+      // Windows 忽略 POSIX 权限位
+    }
+    // 同盘原子替换并在异常时自动回滚，避免半更新导致 CLI 不可用。
+    renameSync(installDir, backupDir);
+    try {
+      renameSync(stageDir, installDir);
+      swapped = true;
+    } catch (err) {
+      if (!existsSync(installDir) && existsSync(backupDir)) {
+        renameSync(backupDir, installDir);
+      }
+      throw err;
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+    if (existsSync(stageDir)) {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
+    if (swapped && existsSync(backupDir)) {
+      rmSync(backupDir, { recursive: true, force: true });
+    }
+  }
+}
+
 export async function handleDoctorCommand(
   _parsed: ParsedArgs,
   client: GameJoyApiClient,
@@ -53,6 +183,8 @@ export async function handleDoctorCommand(
 ): Promise<void> {
   const cfg = loadConfig();
   const localProject = findLocalProjectConfig();
+  const target = detectInstallTarget();
+  const pathBinaries = findExecutablesInPath("gamejoy");
   const checks: Array<{ name: string; status: "ok" | "warn" | "fail"; message: string; details?: unknown }> = [];
 
   const nodeOk = isNodeVersionSupported(process.version);
@@ -74,7 +206,25 @@ export async function handleDoctorCommand(
       : updateAvailable
         ? `当前 v${CLI_VERSION}，发现新版本 v${latestVersion}（可运行 \`gamejoy update\`）`
         : `当前 v${CLI_VERSION}（已是最新）`,
-    details: { current_version: CLI_VERSION, latest_version: latestVersion, update_available: updateAvailable },
+    details: {
+      current_version: CLI_VERSION,
+      latest_version: latestVersion,
+      update_available: updateAvailable,
+      install_mode: target.mode,
+      install_dir: target.installDir,
+    },
+  });
+
+  checks.push({
+    name: "path_binaries",
+    status: pathBinaries.length > 1 ? "warn" : "ok",
+    message:
+      pathBinaries.length > 1
+        ? `检测到 ${pathBinaries.length} 个 gamejoy 入口，优先命中 ${pathBinaries[0]}，其余被遮蔽：${pathBinaries.slice(1).join("、")}（建议仅保留一套安装方式）`
+        : pathBinaries.length === 1
+          ? `唯一入口：${pathBinaries[0]} (${target.mode})`
+          : `当前直接运行（${target.mode}：${target.installDir}）`,
+    details: { install_mode: target.mode, install_dir: target.installDir, binaries: pathBinaries },
   });
 
   checks.push({
@@ -148,6 +298,8 @@ export async function handleDoctorCommand(
     ok: !hasFailure,
     cli_version: CLI_VERSION,
     base_url: client.baseUrl,
+    install_mode: target.mode,
+    install_dir: target.installDir,
     checks,
   };
 
@@ -183,8 +335,8 @@ export async function handleUpdateCommand(
   const tgzUrl = String(manifest.tgz_url || `${client.baseUrl}/cli/latest.tgz`);
   const installShUrl = String(manifest.install_sh_url || `${client.baseUrl}/cli/install.sh`);
   const installPs1Url = String(manifest.install_ps1_url || `${client.baseUrl}/cli/install.ps1`);
-  const isBunCompiled =
-    typeof import.meta.url === "string" && import.meta.url.includes("/$bunfs/");
+  const target = detectInstallTarget();
+  const pathBinaries = findExecutablesInPath("gamejoy");
 
   const installCommands = {
     npm: `npm install -g ${tgzUrl}`,
@@ -199,6 +351,8 @@ export async function handleUpdateCommand(
         latest_version: latestVersion,
         update_available: updateAvailable,
         updated: false,
+        mode: target.mode,
+        install_dir: target.installDir,
         install_commands: installCommands,
       },
       {
@@ -206,17 +360,18 @@ export async function handleUpdateCommand(
         formatHuman: () =>
           updateAvailable
             ? [
-                `发现新版本：v${CLI_VERSION} -> v${latestVersion}`,
-                `升级命令：${installCommands.npm}`,
-                `或单文件重装：${process.platform === "win32" ? installCommands.windows_powershell : installCommands.unix_shell}`,
+                `发现新版本：v${CLI_VERSION} -> v${latestVersion}（安装模式：${target.mode}）`,
+                `一键更新：gamejoy update`,
+                `手动升级（npm）：${installCommands.npm}`,
+                `手动升级（脚本）：${process.platform === "win32" ? installCommands.windows_powershell : installCommands.unix_shell}`,
               ].join("\n")
-            : `当前已是最新版本 v${CLI_VERSION}。`,
+            : `当前已是最新版本 v${CLI_VERSION}（安装模式：${target.mode}）。`,
       },
     );
     return;
   }
 
-  if (isBunCompiled) {
+  if (target.mode === "standalone_binary") {
     const cmd = process.platform === "win32" ? installCommands.windows_powershell : installCommands.unix_shell;
     writeOutput(
       {
@@ -224,7 +379,8 @@ export async function handleUpdateCommand(
         latest_version: latestVersion,
         update_available: true,
         updated: false,
-        mode: "standalone_binary_manual",
+        mode: "standalone_binary",
+        install_dir: target.installDir,
         install_commands: installCommands,
       },
       {
@@ -235,16 +391,54 @@ export async function handleUpdateCommand(
     return;
   }
 
-  logStderr(`正在更新 @gamejoy/cli：v${CLI_VERSION} -> v${latestVersion} …`);
-  const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-  try {
-    execFileSync(npmBin, ["install", "-g", tgzUrl], { encoding: "utf-8", stdio: "pipe" });
-  } catch (err) {
-    throw new CliError(
-      `自动更新失败：${err instanceof Error ? err.message : String(err)}。请手动执行：${installCommands.npm}`,
-      { code: "UPDATE_INSTALL_FAILED", exitCode: EXIT_FAILED, details: { install_commands: installCommands } },
+  if (target.mode === "source_checkout") {
+    writeOutput(
+      {
+        current_version: CLI_VERSION,
+        latest_version: latestVersion,
+        update_available: true,
+        updated: false,
+        mode: "source_checkout",
+        install_dir: target.installDir,
+        install_commands: installCommands,
+      },
+      {
+        json: jsonMode,
+        formatHuman: () =>
+          `当前正在源码目录运行（${target.installDir}），已跳过自动覆盖；请拉取最新代码并执行 \`npm run build\`。`,
+      },
     );
+    return;
   }
+
+  logStderr(`正在更新 @gamejoy/cli（${target.mode}）：v${CLI_VERSION} -> v${latestVersion} …`);
+
+  if (target.mode === "script_lightweight") {
+    try {
+      await updateLightweightInstallDir(target.installDir, tgzUrl);
+    } catch (err) {
+      const cmd = process.platform === "win32" ? installCommands.windows_powershell : installCommands.unix_shell;
+      throw new CliError(
+        `原地更新 ${target.installDir} 失败：${err instanceof Error ? err.message : String(err)}。请手动执行：${cmd}`,
+        { code: "UPDATE_INSTALL_FAILED", exitCode: EXIT_FAILED, details: { install_dir: target.installDir, install_commands: installCommands } },
+      );
+    }
+  } else {
+    const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
+    try {
+      execFileSync(npmBin, ["install", "-g", tgzUrl], { encoding: "utf-8", stdio: "pipe" });
+    } catch (err) {
+      throw new CliError(
+        `自动更新失败：${err instanceof Error ? err.message : String(err)}。请手动执行：${installCommands.npm}`,
+        { code: "UPDATE_INSTALL_FAILED", exitCode: EXIT_FAILED, details: { install_commands: installCommands } },
+      );
+    }
+  }
+
+  const shadowWarning =
+    pathBinaries.length > 1
+      ? `检测到多个 gamejoy 入口（${pathBinaries.join("、")}），如版本号未变化请清理重复安装。`
+      : undefined;
 
   writeOutput(
     {
@@ -252,11 +446,18 @@ export async function handleUpdateCommand(
       latest_version: latestVersion,
       update_available: true,
       updated: true,
+      mode: target.mode,
+      install_dir: target.installDir,
       tgz_url: tgzUrl,
+      ...(shadowWarning ? { warning: shadowWarning } : {}),
     },
     {
       json: jsonMode,
-      formatHuman: () => `更新完成：@gamejoy/cli 已升级至 v${latestVersion}。`,
+      formatHuman: () =>
+        [
+          `更新完成：@gamejoy/cli 已升级至 v${latestVersion}（${target.mode}：${target.installDir}）。`,
+          ...(shadowWarning ? [`提示：${shadowWarning}`] : []),
+        ].join("\n"),
     },
   );
 }
