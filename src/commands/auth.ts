@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { flagBool, flagString, requireString, type ParsedArgs } from "../args.js";
+import { dirname } from "node:path";
+import { flagBool, flagString, flagStrings, requireString, type ParsedArgs } from "../args.js";
 import {
   clearConfig,
   DEFAULT_BASE_URL,
@@ -308,7 +310,63 @@ export async function handleProjectCommand(
     return;
   }
 
-  throw new CliError(`未知 project 子命令：${sub}（可选：list / use <project_id>）`, {
+  if (sub === "create") {
+    const name = requireString(parsed.positionals[0] || flagString(parsed.flags, "name"), "<project_name>");
+    const body: Record<string, unknown> = {
+      name,
+      ...(flagString(parsed.flags, "game-type") ? { game_type: flagString(parsed.flags, "game-type") } : {}),
+      ...(flagString(parsed.flags, "engine") ? { target_engine: flagString(parsed.flags, "engine") } : {}),
+      ...(flagString(parsed.flags, "template") ? { template_key: flagString(parsed.flags, "template") } : {}),
+      ...(flagStrings(parsed.flags, "platform").length
+        ? { target_platforms: flagStrings(parsed.flags, "platform") }
+        : {}),
+    };
+    const created = await client.requestJson<Record<string, unknown>>("/api/v1/projects", {
+      method: "POST",
+      body,
+    });
+    const autoUse = flagBool(parsed.flags, "use", false);
+    if (autoUse && typeof created.id === "string" && created.id) {
+      const cfg = loadConfig();
+      saveConfig({
+        ...cfg,
+        project_id: created.id,
+        project_name: String(created.name || name),
+      });
+    }
+    writeOutput(
+      autoUse ? { ...created, switched_active: true } : created,
+      {
+        json: jsonMode,
+        formatHuman: () =>
+          `已创建项目：${created.name} (${created.id})${autoUse ? "\n已自动切换为当前默认项目。" : ""}`,
+      },
+    );
+    return;
+  }
+
+  if (sub === "instructions") {
+    const data = await client.requestJson<Record<string, unknown>>("/api/v1/agent-settings");
+    const outPath = flagString(parsed.flags, "out");
+    const content = String(data.content || "");
+    if (outPath) {
+      mkdirSync(dirname(outPath), { recursive: true });
+      writeFileSync(outPath, content, "utf-8");
+    }
+    writeOutput(
+      outPath ? { ...data, saved_path: outPath } : data,
+      {
+        json: jsonMode,
+        formatHuman: () =>
+          outPath
+            ? `已保存项目 AGENTS.md (rev ${data.revision ?? 0}) -> ${outPath}`
+            : content || "当前项目尚未配置 AGENTS.md 指令。",
+      },
+    );
+    return;
+  }
+
+  throw new CliError(`未知 project 子命令：${sub}（可选：list / use <project_id> / create <name> / instructions）`, {
     code: "UNKNOWN_SUBCOMMAND",
     exitCode: EXIT_USAGE,
   });

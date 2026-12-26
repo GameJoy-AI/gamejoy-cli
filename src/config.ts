@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { findLocalProjectConfig, type LocalProjectConfig } from "./project_local.js";
 
 export interface GameJoyCliConfig {
   base_url: string;
@@ -12,6 +13,9 @@ export interface GameJoyCliConfig {
   project_name?: string;
   user_email?: string;
   user_display_name?: string;
+  local_config_path?: string;
+  local_config_dir?: string;
+  local_project_config?: LocalProjectConfig;
 }
 
 export const DEFAULT_BASE_URL = "https://gamejoy.ai";
@@ -38,12 +42,22 @@ export function loadConfig(): GameJoyCliConfig {
       fileData = {};
     }
   }
+  const foundLocal = findLocalProjectConfig();
+  const localCfg = foundLocal?.config;
   const envUrl = process.env.GAMEJOY_API_URL?.trim();
   const envKey = process.env.GAMEJOY_API_KEY?.trim();
   const envProject = process.env.GAMEJOY_PROJECT_ID?.trim();
   const token = envKey || fileData.token;
+  // 项目优先级：CLI --project（由调用方覆盖） > GAMEJOY_PROJECT_ID > .gamejoy.json > 全局 config.json
+  const resolvedProjectId = envProject || localCfg?.project_id || fileData.project_id;
+  const resolvedProjectName =
+    envProject
+      ? undefined
+      : localCfg?.project_id
+        ? localCfg.project_name || fileData.project_name
+        : fileData.project_name;
   return {
-    base_url: (envUrl || fileData.base_url || DEFAULT_BASE_URL).replace(/\/+$/, ""),
+    base_url: (envUrl || localCfg?.base_url || fileData.base_url || DEFAULT_BASE_URL).replace(/\/+$/, ""),
     token,
     key_kind: token?.startsWith("gk_cli_")
       ? "cli_user_token"
@@ -52,19 +66,32 @@ export function loadConfig(): GameJoyCliConfig {
         : fileData.key_kind,
     key_id: fileData.key_id,
     key_prefix: fileData.key_prefix,
-    project_id: envProject || fileData.project_id,
-    project_name: fileData.project_name,
+    project_id: resolvedProjectId,
+    project_name: resolvedProjectName,
     user_email: fileData.user_email,
     user_display_name: fileData.user_display_name,
+    ...(foundLocal
+      ? {
+          local_config_path: foundLocal.path,
+          local_config_dir: foundLocal.dir,
+          local_project_config: localCfg,
+        }
+      : {}),
   };
 }
 
 export function saveConfig(next: GameJoyCliConfig): string {
   const configPath = resolveConfigPath();
   mkdirSync(dirname(configPath), { recursive: true, mode: 0o700 });
+  const {
+    local_config_path: _lcp,
+    local_config_dir: _lcd,
+    local_project_config: _lpc,
+    ...persistable
+  } = next;
   const normalized: GameJoyCliConfig = {
-    ...next,
-    base_url: (next.base_url || DEFAULT_BASE_URL).replace(/\/+$/, ""),
+    ...persistable,
+    base_url: (persistable.base_url || DEFAULT_BASE_URL).replace(/\/+$/, ""),
   };
   writeFileSync(configPath, `${JSON.stringify(normalized, null, 2)}\n`, { mode: 0o600 });
   try {

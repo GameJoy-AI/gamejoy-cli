@@ -72,13 +72,14 @@ gamejoy schema gen image
 
 | Group | Commands | Description |
 | :--- | :--- | :--- |
-| **Auth & Project** | `auth login \| set-key \| status \| logout`, `whoami`, `project list \| use` | Browser device login, API keys, and cross-project switching |
-| **AI Generation** | `gen image \| video \| 3d \| music \| sfx \| voice` | Generate 2D art, video, 3D GLB models, BGM, SFX, and voice |
-| **Image & Pixel** | `image bg-remove \| pixel-fix \| upscale \| crop \| transform \| slice-grid \| process` | Free chroma-key / BiRefNet cutout, pixel-perfect grid repair, slicing |
-| **Sprites & Motion** | `board detect \| refine \| cutout \| export`, `seq ...`, `motion poses \| run \| wait` | Asset board extraction, sprite sequences, and 8-direction character motion packs |
-| **Procedural 3D** | `proc3d catalog \| build \| get` | 1,441 built-in nature presets (`threejs-tree-gen`) & custom Three.js GLB builds |
-| **Billing & Jobs** | `providers list`, `billing status \| usage`, `quote`, `job list \| get \| wait \| cancel` | 0-credit quotes, `--max-credits` spend guard, async job control |
-| **Agent Tooling** | `schema [command...]`, `skill install \| print` | Runtime JSON schema introspection & Agent Skill installation |
+| **Auth, Init & Health** | `auth login \| set-key \| status \| logout`, `whoami`, `init`, `doctor`, `update` | Browser device login, secret-free `.gamejoy.json` repo binding, diagnostics, and updates |
+| **Project & Context** | `project list \| use \| create \| instructions`, `design list \| get`, `entity list \| get`, `style get` | Create/switch projects, read GDD Markdown, game entities, `AGENTS.md`, and style profiles |
+| **AI Generation** | `gen image \| video \| 3d \| music \| sfx \| voice` (`--style-profile current`), `voice list`, `model convert` | Generate 2D art, video, 3D GLB (and FBX/OBJ conversion), BGM, SFX, and character dialogue |
+| **Image & Pixel** | `image bg-remove \| pixel-fix \| upscale \| crop \| transform \| slice-grid \| process` | Free chroma-key / BiRefNet cutout, pixel-perfect grid repair, lossless crop/transform/slice |
+| **Sprites, Maps & Workshops** | `board ...`, `seq ...`, `motion ...`, `map list \| get \| export`, `stack list \| get`, `vfx list \| get`, `asset export` | Asset boards, 8-direction motion packs, 2D map engine exports (`tiled/godot/unity/ldtk/cocos/rpgmaker`), stacks & VFX |
+| **Procedural 3D** | `proc3d catalog \| build \| update \| revisions \| get` | 1,441 built-in nature presets & iterative Three.js GLB builds (`in_place` / `fork` / patches) |
+| **Sync, Batch & Webhooks** | `canvas list`, `pull`, `batch plan \| run`, `webhook list \| create \| disable \| test \| deliveries` | SHA-256 incremental Canvas pull, budgeted concurrent batch runs with `--resume`, and Webhook management |
+| **Billing, Jobs & Agents** | `providers list`, `billing status \| usage`, `quote`, `job ...`, `schema [command...]`, `skill install \| print` | 0-credit quotes, `--max-credits` spend guard, runtime JSON Schema introspection & Agent Skill installer |
 
 ---
 

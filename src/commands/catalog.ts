@@ -22,13 +22,39 @@ export async function handleProvidersCommand(
     { items: data, total: data.length },
     {
       json: jsonMode,
-      formatHuman: () =>
-        data
-          .map(
-            (item) =>
-              `- [${item.capability || "-"}] ${item.provider || "-"} / ${item.model || item.id || "-"} (${item.display_name || item.label || ""})`,
-          )
-          .join("\n") || "暂无可用模型。",
+      formatHuman: () => {
+        const lines: string[] = [];
+        for (const group of data) {
+          const cap = String(group.capability || "-");
+          const prov = String(group.provider || "-");
+          const provLabel = String(group.label || "");
+          const models = Array.isArray(group.models)
+            ? (group.models as Array<Record<string, unknown>>)
+            : [];
+          if (models.length > 0) {
+            for (const m of models) {
+              const modelId = String(m.model || m.id || "-");
+              const modelLabel = String(m.label || m.display_name || "");
+              const tags: string[] = [];
+              if (m.is_platform_default === true || m.is_default === true) {
+                tags.push("默认");
+              }
+              if (m.locked === true || m.entitled === false) {
+                tags.push(m.min_tier_label ? `需${String(m.min_tier_label)}` : "需升级");
+              }
+              const suffix = [modelLabel, ...tags].filter(Boolean).join(" · ");
+              lines.push(`- [${cap}] ${prov} / ${modelId}${suffix ? ` (${suffix})` : ""}`);
+            }
+          } else if (group.model || group.id) {
+            const modelId = String(group.model || group.id);
+            const label = String(group.display_name || group.label || "");
+            lines.push(`- [${cap}] ${prov} / ${modelId}${label ? ` (${label})` : ""}`);
+          } else {
+            lines.push(`- [${cap}] ${prov}${provLabel ? ` (${provLabel})` : ""} (无可用模型)`);
+          }
+        }
+        return lines.join("\n") || "暂无可用模型。";
+      },
     },
   );
 }
@@ -52,11 +78,20 @@ export async function handleBillingCommand(
     return;
   }
   if (sub === "usage") {
-    const days = flagInt(parsed.flags, "days");
-    const data = await client.requestJson<Record<string, unknown>>("/api/v1/usage", {
-      query: { days },
+    const limit = flagInt(parsed.flags, "limit") ?? 50;
+    const data = await client.requestJson<Array<Record<string, unknown>>>("/api/v1/usage", {
+      query: { limit },
     });
-    writeOutput(data, { json: jsonMode });
+    writeOutput(data, {
+      json: jsonMode,
+      formatHuman: () =>
+        data
+          .map(
+            (row) =>
+              `${row.created_at || "-"}  [${row.job_type || row.entry_type || "-"}]  ${row.credits_delta ?? row.credits ?? 0} 积分`,
+          )
+          .join("\n") || "暂无用量记录。",
+    });
     return;
   }
   throw new CliError(`未知 billing 子命令：${sub}（可选：status / usage）`, {

@@ -32,6 +32,15 @@ const BOOLEAN_FLAGS = new Set([
   "all",
   "defringe",
   "contiguous",
+  "use",
+  "include-archived",
+  "no-style-profile",
+  "use-style-profile",
+  "dry-run",
+  "force",
+  "resume",
+  "check",
+  "with-instructions",
 ]);
 
 const SHORT_ALIASES: Record<string, string> = {

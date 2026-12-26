@@ -19,6 +19,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".mp4": "video/mp4",
+  ".glb": "model/gltf-binary",
 };
 
 export interface RequestOptions {
@@ -39,15 +40,49 @@ export interface JobWaitOptions {
   quiet?: boolean;
 }
 
+export interface ResolvedProviderModel {
+  provider: string;
+  model: string;
+  modelLabel?: string;
+  autoSelected: boolean;
+}
+
+interface ProviderModelCandidate {
+  provider: string;
+  model: string;
+  modelLabel: string;
+  isDefault: boolean;
+  entitled: boolean;
+  locked: boolean;
+  minTierLabel: string;
+  raw: Record<string, unknown>;
+}
+
 export class GameJoyApiClient {
   readonly baseUrl: string;
   readonly token?: string;
   readonly projectId?: string;
+  private cachedProjectId?: string;
 
   constructor(config: Pick<GameJoyCliConfig, "base_url" | "token" | "project_id">) {
     this.baseUrl = config.base_url.replace(/\/+$/, "");
     this.token = config.token?.trim() || undefined;
     this.projectId = config.project_id?.trim() || undefined;
+    this.cachedProjectId = this.projectId;
+  }
+
+  async resolveActiveProjectId(): Promise<string> {
+    if (this.cachedProjectId) return this.cachedProjectId;
+    const whoami = await this.requestJson<Record<string, unknown>>("/api/v1/whoami");
+    const pid = String(((whoami.project || {}) as Record<string, unknown>).id || "").trim();
+    if (!pid) {
+      throw new CliError("未能从当前凭据解析到活跃项目 ID，请通过 --project 指定。", {
+        code: "PROJECT_ID_MISSING",
+        exitCode: EXIT_USAGE,
+      });
+    }
+    this.cachedProjectId = pid;
+    return pid;
   }
 
   private buildUrl(
@@ -165,7 +200,7 @@ export class GameJoyApiClient {
     const mimeType = MIME_BY_EXT[ext];
     if (!mimeType) {
       throw new CliError(
-        `不支持上传的文件格式 (${ext || "无扩展名"})，当前支持 PNG / JPG / WEBP / GIF / MP4。`,
+        `不支持上传的文件格式 (${ext || "无扩展名"})，当前支持 PNG / JPG / WEBP / GIF / MP4 / GLB。`,
         { code: "ASSET_TYPE_UNSUPPORTED", exitCode: EXIT_USAGE },
       );
     }
@@ -222,7 +257,11 @@ export class GameJoyApiClient {
   }
 
   async downloadAsset(assetId: string, outPath: string): Promise<{ path: string; bytes: number }> {
-    const url = this.buildUrl(`/api/v1/assets/${encodeURIComponent(assetId)}/download`);
+    return await this.downloadPath(`/api/v1/assets/${encodeURIComponent(assetId)}/download`, outPath);
+  }
+
+  async downloadPath(path: string, outPath: string): Promise<{ path: string; bytes: number }> {
+    const url = this.buildUrl(path);
     const headers = this.buildHeaders({ requireAuth: true }, false);
     delete headers.Accept;
 
@@ -231,7 +270,7 @@ export class GameJoyApiClient {
       resp = await fetch(url, { method: "GET", headers });
     } catch (err) {
       throw new CliError(
-        `下载素材失败：${err instanceof Error ? err.message : String(err)}`,
+        `下载文件失败：${err instanceof Error ? err.message : String(err)}`,
         { code: "NETWORK_ERROR", exitCode: EXIT_RETRYABLE },
       );
     }
@@ -261,6 +300,146 @@ export class GameJoyApiClient {
       method: "POST",
       body: payload,
     });
+  }
+
+  /**
+   * 为外部生成任务解析 provider 与 model：
+   * 若调用方已同时显式传入则直接透传；缺省时自动查 `/api/v1/providers` 挑选当前账号可用的默认模型，
+   * 并在 stderr 回显选中结果，确保后续 `/quotes` 与 `/jobs` 仍严格绑定精确模型与单价。
+   */
+  async resolveProviderAndModel(
+    capability: string,
+    options: {
+      provider?: string;
+      model?: string;
+      inputMode?: string;
+      requiredOperation?: string;
+      requiresImageInput?: boolean;
+      quiet?: boolean;
+    } = {},
+  ): Promise<ResolvedProviderModel> {
+    const requestedProvider = options.provider?.trim();
+    const requestedModel = options.model?.trim();
+    if (requestedProvider && requestedModel) {
+      return {
+        provider: requestedProvider,
+        model: requestedModel,
+        autoSelected: false,
+      };
+    }
+
+    const groups = await this.requestJson<Array<Record<string, unknown>>>("/api/v1/providers", {
+      query: { capability },
+    });
+    const candidates: ProviderModelCandidate[] = [];
+    for (const group of Array.isArray(groups) ? groups : []) {
+      const provider = String(group.provider || "").trim();
+      const models = Array.isArray(group.models)
+        ? (group.models as Array<Record<string, unknown>>)
+        : [];
+      if (models.length > 0) {
+        for (const m of models) {
+          const model = String(m.model || m.id || "").trim();
+          if (!provider || !model) continue;
+          candidates.push({
+            provider,
+            model,
+            modelLabel: String(m.label || m.display_name || "").trim(),
+            isDefault:
+              m.is_platform_default === true || m.is_default === true || m.default === true,
+            entitled: m.entitled !== false,
+            locked: m.locked === true,
+            minTierLabel: String(m.min_tier_label || "").trim(),
+            raw: m,
+          });
+        }
+      } else if (provider && (group.model || group.id)) {
+        const model = String(group.model || group.id).trim();
+        candidates.push({
+          provider,
+          model,
+          modelLabel: String(group.display_name || group.label || "").trim(),
+          isDefault:
+            group.is_platform_default === true ||
+            group.is_default === true ||
+            group.default === true,
+          entitled: group.entitled !== false,
+          locked: group.locked === true,
+          minTierLabel: String(group.min_tier_label || "").trim(),
+          raw: group,
+        });
+      }
+    }
+
+    const matched = candidates.filter((c) => {
+      if (requestedProvider && c.provider !== requestedProvider) return false;
+      if (requestedModel && c.model !== requestedModel) return false;
+      return true;
+    });
+
+    if (matched.length === 0) {
+      throw new CliError(
+        `未找到能力 ${capability} 对应的可用模型。请运行 \`gamejoy providers list --capability ${capability}\` 查看可用模型并显式传入 --provider 与 --model。`,
+        { code: "NO_PROVIDER_AVAILABLE", exitCode: EXIT_USAGE },
+      );
+    }
+
+    const entitled = matched.filter((c) => c.entitled && !c.locked);
+    if (entitled.length === 0) {
+      const tierHint = matched.find((c) => c.minTierLabel)?.minTierLabel;
+      throw new CliError(
+        `当前账号暂无权使用能力 ${capability} 下的已匹配模型${tierHint ? `（需升级至 ${tierHint}）` : ""}。请运行 \`gamejoy providers list --capability ${capability}\` 查看权限状态。`,
+        { code: "MODEL_ENTITLEMENT_REQUIRED", exitCode: EXIT_AUTH },
+      );
+    }
+
+    let preferred = entitled;
+    if (options.requiresImageInput) {
+      const imgReady = preferred.filter((c) => c.raw.supports_image_input !== false);
+      if (imgReady.length > 0) preferred = imgReady;
+    }
+    if (options.inputMode && capability === "video_generation") {
+      const modeReady = preferred.filter(
+        (c) =>
+          !Array.isArray(c.raw.video_input_modes) ||
+          c.raw.video_input_modes.includes(options.inputMode),
+      );
+      if (modeReady.length > 0) preferred = modeReady;
+    }
+    if (options.inputMode && capability === "model_3d_generation") {
+      const modeReady = preferred.filter(
+        (c) =>
+          !Array.isArray(c.raw.model_3d_input_modes) ||
+          c.raw.model_3d_input_modes.includes(options.inputMode),
+      );
+      if (modeReady.length > 0) preferred = modeReady;
+    }
+    if (options.requiredOperation) {
+      const opReady = preferred.filter(
+        (c) =>
+          Array.isArray(c.raw.model_3d_operations) &&
+          c.raw.model_3d_operations.includes(options.requiredOperation),
+      );
+      if (opReady.length > 0) {
+        preferred = opReady;
+      } else if (options.requiredOperation === "convert_fbx" || options.requiredOperation === "convert_obj") {
+        const tripoReady = preferred.filter((c) => c.provider === "tripo");
+        if (tripoReady.length > 0) preferred = tripoReady;
+      }
+    }
+
+    const chosen = preferred.find((c) => c.isDefault) || preferred[0];
+    if (!options.quiet) {
+      logStderr(
+        `未显式指定完整 --provider/--model，已自动选择默认模型：${chosen.provider} / ${chosen.model}${chosen.modelLabel ? ` (${chosen.modelLabel})` : ""}`,
+      );
+    }
+    return {
+      provider: chosen.provider,
+      model: chosen.model,
+      modelLabel: chosen.modelLabel || undefined,
+      autoSelected: true,
+    };
   }
 
   async submitJob(

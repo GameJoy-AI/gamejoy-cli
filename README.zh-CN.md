@@ -72,13 +72,14 @@ gamejoy schema gen image
 
 | 分类 | 命令 | 说明 |
 | :--- | :--- | :--- |
-| **认证与项目** | `auth login \| set-key \| status \| logout`、`whoami`、`project list \| use` | 浏览器一键登录、API Key 配置与跨项目切换 |
-| **AI 生成** | `gen image \| video \| 3d \| music \| sfx \| voice` | 生成 2D 美术、视频、3D GLB、BGM、音效与角色配音 |
-| **图片与像素** | `image bg-remove \| pixel-fix \| upscale \| crop \| transform \| slice-grid \| process` | 免费色键/BiRefNet 去背景、像素网格修复、裁切与宫格切分 |
-| **序列帧与动作** | `board detect \| refine \| cutout \| export`、`seq ...`、`motion poses \| run \| wait` | 素材板自动切图、序列帧管理与八方向角色动作包 |
-| **程序化 3D** | `proc3d catalog \| build \| get` | 1,441 种内置自然库（`threejs-tree-gen`）与自定义 Three.js 编译出 `.glb` |
-| **计费与任务** | `providers list`、`billing status \| usage`、`quote`、`job list \| get \| wait \| cancel` | 0 积分报价、`--max-credits` 预算护栏与异步任务管理 |
-| **智能体自省** | `schema [command...]`、`skill install \| print` | 运行时 JSON Schema 自省与一键安装 Agent Skill |
+| **认证、绑定与诊断** | `auth login \| set-key \| status \| logout`、`whoami`、`init`、`doctor`、`update` | 浏览器一键登录、无密钥 `.gamejoy.json` 仓库隔离、环境体检与自更新 |
+| **项目与设计上下文** | `project list \| use \| create \| instructions`、`design list \| get`、`entity list \| get`、`style get` | 创建/切换项目，读取设计文档 Markdown、游戏对象卡、`AGENTS.md` 与风格档案 |
+| **AI 生成与转换** | `gen image \| video \| 3d \| music \| sfx \| voice`（`--style-profile current`）、`voice list`、`model convert` | 生成 2D 美术、视频、3D GLB（含 FBX/OBJ 转换）、BGM、音效与角色配音 |
+| **图片与像素** | `image bg-remove \| pixel-fix \| upscale \| crop \| transform \| slice-grid \| process` | 免费色键/BiRefNet 去背景、像素网格修复、无损裁切变换与宫格切分 |
+| **序列帧、地图与工坊** | `board ...`、`seq ...`、`motion ...`、`map list \| get \| export`、`stack ...`、`vfx ...`、`asset export` | 素材板拆图、八方向动作包、2D 地图引擎导出、堆叠精灵图/特效读取与资产打包 |
+| **程序化 3D** | `proc3d catalog \| build \| update \| revisions \| get` | 1,441 种内置自然库与自定义 Three.js 建改迭代（原地修订 / 派生 / 补丁） |
+| **同步、批产与 Webhook** | `canvas list`、`pull`、`batch plan \| run`、`webhook list \| create \| disable \| test \| deliveries` | 按 SHA-256 增量拉取画布素材、带总预算护栏的并发批量生成与 Webhook 管理 |
+| **计费、任务与智能体** | `providers list`、`billing ...`、`quote`、`job ...`、`schema [command...]`、`skill install \| print` | 0 积分报价、`--max-credits` 预算护栏、运行时 Schema 自省与 Skill 安装 |
 
 ---
 

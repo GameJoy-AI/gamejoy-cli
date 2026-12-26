@@ -84,7 +84,70 @@ export async function handleAssetCommand(
     return;
   }
 
-  throw new CliError(`未知 asset 子命令：${sub}（可选：upload / list / get / download / check）`, {
+  if (sub === "export") {
+    const assetIds = parsed.positionals.map((s) => s.trim()).filter(Boolean);
+    if (!assetIds.length) {
+      throw new CliError("请至少传入一个 <asset_id> 用于打包导出。", {
+        code: "MISSING_ARGUMENT",
+        exitCode: EXIT_USAGE,
+      });
+    }
+    const preset = (flagString(parsed.flags, "preset") || "generic").trim().toLowerCase();
+    if (!["generic", "unity", "godot"].includes(preset)) {
+      throw new CliError(`不支持的导出预设：${preset}（可选：generic / unity / godot）`, {
+        code: "INVALID_ARGUMENTS",
+        exitCode: EXIT_USAGE,
+      });
+    }
+    const packageName = flagString(parsed.flags, "name") || "gamejoy-export";
+    const payload = {
+      job_type: "project_export_package",
+      parameters: {
+        asset_ids: assetIds,
+        preset,
+        package_name: packageName,
+      },
+    };
+    if (flagBool(parsed.flags, "quote-only", false)) {
+      const quote = await client.createQuote(payload);
+      writeOutput(quote, { json: jsonMode });
+      return;
+    }
+    const outPath = flagString(parsed.flags, "out");
+    const shouldWait = flagBool(parsed.flags, "wait", false) || Boolean(outPath);
+    const submitted = await client.submitJob(payload, {
+      noCanvas: flagBool(parsed.flags, "no-canvas", true),
+      maxCredits: flagInt(parsed.flags, "max-credits"),
+      quoteId: flagString(parsed.flags, "quote-id"),
+      idempotencyKey: flagString(parsed.flags, "idempotency-key"),
+    });
+    if (!shouldWait) {
+      writeOutput(submitted, { json: jsonMode });
+      return;
+    }
+    const finished = await client.waitForJob(String(submitted.id), {
+      timeoutSeconds: flagInt(parsed.flags, "timeout") ?? 600,
+      quiet: flagBool(parsed.flags, "quiet", false),
+    });
+    const downloads: Array<{ asset_id: string; path: string; bytes: number }> = [];
+    if (outPath) {
+      const outputs = (Array.isArray(finished.output_assets) ? finished.output_assets : []) as Array<
+        Record<string, unknown>
+      >;
+      if (outputs.length > 0 && typeof outputs[0].id === "string") {
+        downloads.push({
+          asset_id: outputs[0].id,
+          ...(await client.downloadAsset(outputs[0].id, outPath)),
+        });
+      }
+    }
+    writeOutput(downloads.length ? { ...finished, downloaded_files: downloads } : finished, {
+      json: jsonMode,
+    });
+    return;
+  }
+
+  throw new CliError(`未知 asset 子命令：${sub}（可选：upload / list / get / download / check / export）`, {
     code: "UNKNOWN_SUBCOMMAND",
     exitCode: EXIT_USAGE,
   });

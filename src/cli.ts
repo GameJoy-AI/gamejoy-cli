@@ -3,12 +3,15 @@
 import { flagBool, flagString, parseArgv } from "./args.js";
 import { handleAssetCommand } from "./commands/assets.js";
 import { handleAuthCommand, handleProjectCommand, handleWhoamiCommand } from "./commands/auth.js";
+import { handleBatchCommand } from "./commands/batch.js";
 import {
   handleBillingCommand,
   handleJobCommand,
   handleProvidersCommand,
   handleQuoteCommand,
 } from "./commands/catalog.js";
+import { handleDesignCommand, handleEntityCommand, handleStyleCommand } from "./commands/context.js";
+import { handleDoctorCommand, handleUpdateCommand } from "./commands/doctor.js";
 import { handleGenerateCommand } from "./commands/generate.js";
 import {
   handleAudioVideoCommand,
@@ -19,6 +22,15 @@ import {
 } from "./commands/media.js";
 import { handleProc3dCommand } from "./commands/proc3d.js";
 import { handleSkillCommand } from "./commands/skill.js";
+import { handleCanvasCommand, handleInitCommand, handlePullCommand } from "./commands/sync.js";
+import { handleWebhookCommand } from "./commands/webhook.js";
+import {
+  handleMapCommand,
+  handleModelCommand,
+  handleStackCommand,
+  handleVfxCommand,
+  handleVoiceCommand,
+} from "./commands/workshop.js";
 import { loadConfig } from "./config.js";
 import { CLI_VERSION } from "./generated/bundledAssets.js";
 import { GameJoyApiClient } from "./http.js";
@@ -30,28 +42,34 @@ const HELP_TEXT = `GameJoy.AI CLI (gamejoy / gj) v${CLI_VERSION}
 
 常用命令：
   auth login | set-key | status | logout   浏览器一键登录或配置 API Key
-  whoami                                    查看当前身份、项目、积分余额与 Pro 状态
-  project list | use <project_id>           查看与切换当前工作项目
+  whoami / init / doctor / update          身份校验、项目绑定(.gamejoy.json)、环境诊断与自更新
+  project list | use | create | instructions
+  design list | get / entity list | get / style get
   providers list [--capability ...]         查询可用 AI 模型目录
-  billing status | usage                    查询积分余额与周期用量
-  quote <job_type> [--params-json ...]      0 积分预先估价
+  billing status | usage / quote <job_type> 查询积分、用量与 0 积分估价
   job list | get | wait | cancel            查看、等待或取消异步任务
 
-  asset upload | list | get | download | check
-  gen image | video | 3d | music | sfx | voice
+  asset upload | list | get | download | check | export
+  gen image | video | 3d | music | sfx | voice [--style-profile current]
   image bg-remove | pixel-fix | upscale | crop | transform | slice-grid | process
   board detect | refine | cutout | export
   seq list | get | from-video | clean | mirror | export-frames | export-spine
   motion poses | list | run | status | wait | cancel
-  proc3d catalog | build | get              1,441 种内置自然 3D 库与 Three.js 编译出 .glb
+  proc3d catalog | build | update | revisions | get
+  voice list / model convert --to fbx|obj
+  map list | get | export / stack list | get / vfx list | get
   audio process / video transcode
+
+  canvas list / pull [--group ...] [--dry-run] [--force]
+  batch plan | run -f <plan.json> [--max-credits N] [--concurrency 3] [--resume]
+  webhook list | create | disable | test | deliveries
 
   schema [command...]                       输出机器可读 JSON Schema（供智能体按需自省）
   skill install [--target auto|claude|agents|codex|cursor]
 
 全局选项：
   --json / --human          强制 JSON 或可读文本输出（非 TTY 管道默认纯 JSON）
-  --project, -p <id>        本次命令临时指定目标项目 ID
+  --project, -p <id>        本次命令临时指定目标项目 ID（优先级高于 .gamejoy.json）
   --url <base_url>          临时指定服务端地址（默认 https://gamejoy.ai）
   --no-canvas               不在画布显示产出结果（默认在画布显示）
   --quote-only              仅 0 积分报价，不提交任务
@@ -108,7 +126,10 @@ export async function runCli(argv: string[]): Promise<number> {
     }
 
     const cfg = loadConfig();
-    const overrideUrl = flagString(parsed.flags, "url");
+    // webhook create 使用 --url 表示回调目标地址，不能被全局 API 地址覆盖逻辑劫持。
+    const overrideUrl =
+      flagString(parsed.flags, "api-url") ||
+      (cmd !== "webhook" && cmd !== "webhooks" ? flagString(parsed.flags, "url") : undefined);
     const overrideProject = flagString(parsed.flags, "project");
     const client = new GameJoyApiClient({
       base_url: overrideUrl || cfg.base_url,
@@ -123,9 +144,29 @@ export async function runCli(argv: string[]): Promise<number> {
       case "whoami":
         await handleWhoamiCommand(client, explicitJson);
         return EXIT_OK;
+      case "init":
+        await handleInitCommand(topParsed, client, explicitJson);
+        return EXIT_OK;
+      case "doctor":
+        await handleDoctorCommand(topParsed, client, explicitJson);
+        return EXIT_OK;
+      case "update":
+        await handleUpdateCommand(topParsed, client, explicitJson);
+        return EXIT_OK;
       case "project":
       case "projects":
         await handleProjectCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "design":
+      case "designs":
+        await handleDesignCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "entity":
+      case "entities":
+        await handleEntityCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "style":
+        await handleStyleCommand(sub, subParsed, client, explicitJson);
         return EXIT_OK;
       case "providers":
         await handleProvidersCommand(sub, subParsed, client, explicitJson);
@@ -167,6 +208,37 @@ export async function runCli(argv: string[]): Promise<number> {
         return EXIT_OK;
       case "proc3d":
         await handleProc3dCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "voice":
+      case "voices":
+        await handleVoiceCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "map":
+      case "maps":
+        await handleMapCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "stack":
+      case "stacks":
+        await handleStackCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "vfx":
+        await handleVfxCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "model":
+        await handleModelCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "canvas":
+        await handleCanvasCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "pull":
+        await handlePullCommand(topParsed, client, explicitJson);
+        return EXIT_OK;
+      case "batch":
+        await handleBatchCommand(sub, subParsed, client, explicitJson);
+        return EXIT_OK;
+      case "webhook":
+      case "webhooks":
+        await handleWebhookCommand(sub, subParsed, client, explicitJson);
         return EXIT_OK;
       default:
         throw new CliError(
